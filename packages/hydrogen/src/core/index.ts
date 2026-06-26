@@ -73,7 +73,7 @@ export {
   CartNetworkError,
   STANDARD_ACTION_TIMEOUT_IN_MS,
 } from "./cart";
-export type { CartStore, CreateCartStoreOptions } from "./cart";
+export type { CartStore, CreateCartStoreOptions, InitialCartData } from "./cart";
 export { createCartFormRegister } from "./cart";
 export type { CartFormRegister, QuantityInputAttributes, SetButtonAttributes } from "./cart";
 export { attachQuantityInput } from "./cart";

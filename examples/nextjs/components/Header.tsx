@@ -1,9 +1,10 @@
 import { HEADER_COLLECTIONS_QUERY, normalizeHeaderCollections } from "@shared/header";
 import Link from "next/link";
+import { Suspense } from "react";
 
 import { getStorefrontClient } from "@/lib/storefront";
 
-import { CartButton } from "./CartButton";
+import { CartButton, CartButtonFallback } from "./CartButton";
 
 async function getHeaderCollections() {
   const storefrontClient = await getStorefrontClient();
@@ -73,7 +74,9 @@ export async function Header() {
               <path d="M4 21c0-4 4-6 8-6s8 2 8 6" />
             </svg>
           </Link>
-          <CartButton />
+          <Suspense fallback={<CartButtonFallback />}>
+            <CartButton />
+          </Suspense>
         </div>
       </div>
     </header>

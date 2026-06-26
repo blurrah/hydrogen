@@ -247,6 +247,8 @@ function createMockCartStore(initialState?: CartStateOverrides): CartStore & {
     connect: vi.fn(),
     destroy: vi.fn(),
     hydrate: vi.fn(),
+    getInitialState: () => state,
+    getInitializationPromise: () => undefined,
     getState: () => observable.state,
     subscribe: (listener: (state: CartState) => void) => observable.subscribe(listener),
     fetch: vi.fn(() => Promise.resolve()),

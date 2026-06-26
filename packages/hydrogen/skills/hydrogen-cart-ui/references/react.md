@@ -49,6 +49,12 @@ export default function App({ loaderData }: Route.ComponentProps) {
 
 If there is no server cart fetch yet, still wrap with `<CartProvider>`; it will fetch `/api/cart` after hydration. Register the `cartHandlers` from the server-only module with `handleShopifyRoutes({ handlers: [cartHandlers] })` so that route exists.
 
+`initialData` can also be an unawaited cart promise. In React 19, `CartProvider` continues rendering
+its children while each `useCart` consumer suspends, so wrap cart consumers in nearby `<Suspense>`
+boundaries. Use a stable icon fallback for a header cart button, no visible fallback for a closed
+drawer, and a skeleton for the cart page. React 18 does not suspend; consumers render the loading
+snapshot until the promise resolves.
+
 ## Custom Cart Fields
 
 If the cart needs extra fields, pass `fragment` with a fragment named `CartFragment` to `createCartServerHandlers()` and derive typed React bindings from the handlers:

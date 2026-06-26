@@ -206,7 +206,7 @@ describe("useProductForm", () => {
     vi.clearAllMocks();
     cartSubscribeListener = null;
     vi.mocked(createCartStore).mockImplementation((options?: CreateCartStoreOptions) =>
-      createMockCartStore(options?.initialData),
+      createMockCartStore(options?.initialData as CartData | undefined),
     );
     configureCartEndpoint("/api/cart");
   });
@@ -712,7 +712,7 @@ describe("createProductComponents", () => {
     vi.clearAllMocks();
     cartSubscribeListener = null;
     vi.mocked(createCartStore).mockImplementation((options?: CreateCartStoreOptions) =>
-      createMockCartStore(options?.initialData),
+      createMockCartStore(options?.initialData as CartData | undefined),
     );
     configureCartEndpoint("/api/cart");
   });

@@ -54,6 +54,14 @@ export function CartButton() {
   );
 }
 
+export function CartButtonFallback() {
+  return (
+    <Link href="/cart" aria-label="Cart" className="relative hover:opacity-60">
+      <CartIcon />
+    </Link>
+  );
+}
+
 function CartIcon() {
   return (
     <svg

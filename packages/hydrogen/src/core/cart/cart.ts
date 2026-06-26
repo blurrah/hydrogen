@@ -75,6 +75,8 @@ export type CartStore = {
   connect(): void;
   destroy(): void;
   hydrate(data: CartData): void;
+  getInitialState(): CartState;
+  getInitializationPromise(): Promise<void> | undefined;
   getState(): CartState;
   subscribe(listener: (state: CartState) => void): () => void;
   fetch(): Promise<void>;
@@ -84,6 +86,10 @@ export type CartStore = {
 
 type CartStoreContext = {
   observable: ReturnType<typeof createObservable<CartState>>;
+  initialState: CartState;
+  initializationPromise: Promise<void> | undefined;
+  resolveInitialization: (() => void) | undefined;
+  initializationVersion: number;
   lineControllers: Map<string, AbortController>;
   discountController: AbortController | null;
   noteController: AbortController | null;
@@ -94,8 +100,10 @@ type CartStoreContext = {
   cartSyncAttached: boolean;
 };
 
-export type CreateCartStoreOptions = {
-  initialData?: CartData;
+export type InitialCartData<TData extends CartData = CartData> = TData | PromiseLike<TData>;
+
+export type CreateCartStoreOptions<TData extends CartData = CartData> = {
+  initialData?: InitialCartData<TData>;
 };
 
 type CartEventHandlers = {
@@ -105,10 +113,28 @@ type CartEventHandlers = {
 };
 
 export function createCartStore(options: CreateCartStoreOptions = {}): CartStore {
+  const promisedInitialData = isPromiseLike(options.initialData) ? options.initialData : undefined;
+  const synchronousInitialData =
+    options.initialData !== undefined && !isPromiseLike(options.initialData)
+      ? options.initialData
+      : undefined;
+  const initialState = synchronousInitialData
+    ? normalizeHydratedCart(synchronousInitialData)
+    : createEmptyCartState();
+
+  let resolveInitialization: (() => void) | undefined;
+  const initializationPromise = promisedInitialData
+    ? new Promise<void>((resolve) => {
+        resolveInitialization = resolve;
+      })
+    : undefined;
+
   const context: CartStoreContext = {
-    observable: createObservable<CartState>(
-      options.initialData ? normalizeHydratedCart(options.initialData) : createEmptyCartState(),
-    ),
+    observable: createObservable<CartState>(initialState),
+    initialState,
+    initializationPromise,
+    resolveInitialization,
+    initializationVersion: 0,
     lineControllers: new Map<string, AbortController>(),
     discountController: null,
     noteController: null,
@@ -120,25 +146,108 @@ export function createCartStore(options: CreateCartStoreOptions = {}): CartStore
   };
 
   const eventHandlers: CartEventHandlers = {
-    lines: ((event: Event) =>
-      handleCartLinesUpdate(context, event as CartLinesUpdateEvent)) as EventListener,
-    discount: ((event: Event) =>
-      handleCartDiscountUpdate(context, event as CartDiscountUpdateEvent)) as EventListener,
-    note: ((event: Event) =>
-      handleCartNoteUpdate(context, event as CartNoteUpdateEvent)) as EventListener,
+    lines: ((event: Event) => {
+      finishInitialization(context, true);
+      handleCartLinesUpdate(context, event as CartLinesUpdateEvent);
+    }) as EventListener,
+    discount: ((event: Event) => {
+      finishInitialization(context, true);
+      handleCartDiscountUpdate(context, event as CartDiscountUpdateEvent);
+    }) as EventListener,
+    note: ((event: Event) => {
+      finishInitialization(context, true);
+      handleCartNoteUpdate(context, event as CartNoteUpdateEvent);
+    }) as EventListener,
   };
+
+  if (promisedInitialData) {
+    const initializationVersion = context.initializationVersion;
+    Promise.resolve(promisedInitialData).then(
+      (data) => {
+        if (context.initializationVersion !== initializationVersion) return;
+        context.observable.setState(normalizeHydratedCart(data));
+        finishInitialization(context);
+      },
+      (error) => {
+        if (context.initializationVersion !== initializationVersion) return;
+        writeInitializationError(context, error);
+        finishInitialization(context);
+      },
+    );
+  }
 
   return {
     connect: () => connectCartStore(context, eventHandlers),
     destroy: () => destroyCartStore(context, eventHandlers),
-    hydrate: (data) => hydrateCartInStore(context, data),
+    hydrate: (data) => {
+      finishInitialization(context, true);
+      hydrateCartInStore(context, data);
+    },
+    getInitialState: () => context.initialState,
+    getInitializationPromise: () => context.initializationPromise,
     getState: () => context.observable.state,
     subscribe: (listener) => context.observable.subscribe(listener),
-    fetch: () => fetchCartInStore(context),
-    reset: () => resetCartStore(context),
-    handleFormSubmit: (event, eventDetail) =>
-      handleFormSubmitInStore(context, eventHandlers, event, eventDetail),
+    fetch: async () => {
+      const wasInitializing = Boolean(context.resolveInitialization);
+      if (wasInitializing) context.initializationVersion += 1;
+      try {
+        await fetchCartInStore(context);
+      } catch (error) {
+        if (wasInitializing) writeInitializationError(context, error);
+        throw error;
+      } finally {
+        finishInitialization(context);
+      }
+    },
+    reset: () => {
+      finishInitialization(context, true);
+      resetCartStore(context);
+    },
+    handleFormSubmit: async (event, eventDetail) => {
+      if (context.resolveInitialization) context.initializationVersion += 1;
+      try {
+        await handleFormSubmitInStore(context, eventHandlers, event, eventDetail);
+      } finally {
+        finishInitialization(context);
+      }
+    },
   };
+}
+
+function isPromiseLike<T>(value: T | PromiseLike<T> | undefined): value is PromiseLike<T> {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    "then" in value &&
+    typeof value.then === "function"
+  );
+}
+
+function finishInitialization(store: CartStoreContext, supersede = false): void {
+  const resolve = store.resolveInitialization;
+  if (!resolve) return;
+  if (supersede) store.initializationVersion += 1;
+  store.resolveInitialization = undefined;
+  resolve();
+}
+
+function writeInitializationError(store: CartStoreContext, error: unknown): void {
+  const now = Date.now();
+  const entry: CartNetworkEntry =
+    error instanceof CartNetworkError
+      ? createNetworkEntry(error)
+      : { message: error instanceof Error ? error.message : "Cart initialization failed" };
+
+  store.observable.setState((prev) => ({
+    ...prev,
+    loading: false,
+    errors: {
+      ...prev.errors,
+      network: [...prev.errors.network, entry],
+      networkUpdatedAt: now,
+      lastUpdatedAt: now,
+    },
+  }));
 }
 
 type CartActionFailure = CartActionError["cause"];

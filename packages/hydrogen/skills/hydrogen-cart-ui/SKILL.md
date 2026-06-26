@@ -121,7 +121,8 @@ Each `CartErrorGroup` contains `{ userErrors: CartUserError[], warnings: CartWar
 
 - **While `loading` is `true`**, show skeleton placeholders — not empty state. The cart hasn't been fetched yet.
 - **When `loading` is `false` and `lines` is empty**, show empty state ("Your cart is empty" or equivalent).
-- **If `initialData` is provided** when creating the store, `loading` starts as `false` and the initial fetch is skipped. This eliminates the skeleton state entirely — the cart renders with server data on first paint.
+- **If synchronous `initialData` is provided**, `loading` starts as `false` and the initial fetch is skipped.
+- **If promised `initialData` is provided**, the initial fetch is also skipped. React 19 cart consumers suspend at their nearest `<Suspense>` boundary; React 18 consumers render `loading: true` until it resolves.
 
 ---
 

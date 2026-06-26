@@ -1,11 +1,12 @@
 import { render, screen, act } from "@testing-library/react";
-import { createElement } from "react";
+import { createElement, Suspense } from "react";
 // @vitest-environment happy-dom
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 import {
   configureCartEndpoint as configureCoreCartEndpoint,
   createCartStore,
+  type InitialCartData,
   type CartStore,
 } from "../core/cart/cart";
 import type { CartData, CartState } from "../core/cart/state";
@@ -52,16 +53,27 @@ type MockCartStore = CartStore & {
 let latestStore: MockCartStore;
 let subscribeListener: (() => void) | null = null;
 
-function createMockStore(initialData?: CartData): MockCartStore {
-  let state: CartState = initialData
-    ? makeCartState({ ...initialData, loading: false, errors: createEmptyCartErrors() })
-    : { ...EMPTY_CART_STATE };
+function createMockStore(initialData?: InitialCartData): MockCartStore {
+  const promisedInitialData =
+    initialData !== undefined && typeof (initialData as PromiseLike<CartData>).then === "function";
+  let state: CartState =
+    initialData && !promisedInitialData
+      ? makeCartState({
+          ...(initialData as CartData),
+          loading: false,
+          errors: createEmptyCartErrors(),
+        })
+      : { ...EMPTY_CART_STATE };
+  const initialState = state;
+  let initializationPromise: Promise<void> | undefined;
   const store = {
     connect: vi.fn(),
     destroy: vi.fn(),
     hydrate: vi.fn((data: CartData) => {
       state = makeCartState({ ...data, loading: false, errors: createEmptyCartErrors() });
     }),
+    getInitialState: vi.fn(() => initialState),
+    getInitializationPromise: vi.fn(() => initializationPromise),
     getState: vi.fn(() => state),
     subscribe: vi.fn((fn: () => void) => {
       subscribeListener = fn;
@@ -77,6 +89,27 @@ function createMockStore(initialData?: CartData): MockCartStore {
       subscribeListener?.();
     },
   } as unknown as MockCartStore;
+  if (promisedInitialData) {
+    initializationPromise = Promise.resolve(initialData).then(
+      (data) => {
+        state = makeCartState({ ...data, loading: false, errors: createEmptyCartErrors() });
+        subscribeListener?.();
+      },
+      (error) => {
+        const now = Date.now();
+        state = makeCartState({
+          loading: false,
+          errors: {
+            ...createEmptyCartErrors(),
+            network: [{ message: error instanceof Error ? error.message : "Cart failed" }],
+            networkUpdatedAt: now,
+            lastUpdatedAt: now,
+          },
+        });
+        subscribeListener?.();
+      },
+    );
+  }
   latestStore = store;
   return store;
 }
@@ -118,6 +151,75 @@ describe("CartProvider", () => {
 
     expect(createCartStore).toHaveBeenCalledWith({ initialData: undefined });
     expect(latestStore.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps non-cart children visible while promised cart consumers suspend", async () => {
+    let resolveCart!: (data: CartData) => void;
+    const cart = new Promise<CartData>((resolve) => {
+      resolveCart = resolve;
+    });
+
+    function Consumer() {
+      const quantity = useCart((state) => state.data.totalQuantity);
+      return createElement("span", { "data-testid": "quantity" }, quantity);
+    }
+
+    await act(async () => {
+      render(
+        createElement(
+          CartProvider,
+          { initialData: cart },
+          createElement("span", { "data-testid": "non-cart" }, "Ready"),
+          createElement(
+            Suspense,
+            { fallback: createElement("span", { "data-testid": "fallback" }, "Loading cart") },
+            createElement(Consumer),
+          ),
+        ),
+      );
+    });
+
+    expect(screen.getByTestId("non-cart").textContent).toBe("Ready");
+    expect(screen.getByTestId("fallback").textContent).toBe("Loading cart");
+
+    await act(async () => {
+      resolveCart(makeCartData({ totalQuantity: 6 }));
+      await latestStore.getInitializationPromise();
+    });
+
+    expect((await screen.findByTestId("quantity")).textContent).toBe("6");
+    expect(screen.queryByTestId("fallback")).toBeNull();
+    expect(latestStore.fetch).not.toHaveBeenCalled();
+  });
+
+  it("renders promised initialization errors as cart state without a fallback fetch", async () => {
+    let rejectCart!: (error: Error) => void;
+    const cart = new Promise<CartData>((_, reject) => {
+      rejectCart = reject;
+    });
+
+    function Consumer() {
+      const message = useCart((state) => state.errors.network[0]?.message);
+      return createElement("span", { "data-testid": "error" }, message);
+    }
+
+    await act(async () => {
+      render(
+        createElement(
+          CartProvider,
+          { initialData: cart },
+          createElement(Suspense, { fallback: "Loading" }, createElement(Consumer)),
+        ),
+      );
+    });
+
+    await act(async () => {
+      rejectCart(new Error("Initial cart failed"));
+      await latestStore.getInitializationPromise();
+    });
+
+    expect((await screen.findByTestId("error")).textContent).toBe("Initial cart failed");
+    expect(latestStore.fetch).not.toHaveBeenCalled();
   });
 });
 

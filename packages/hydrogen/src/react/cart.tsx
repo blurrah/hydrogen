@@ -1,3 +1,4 @@
+import React from "react";
 import {
   createContext,
   useContext,
@@ -16,6 +17,7 @@ import {
   configureCartEndpoint as configureCoreCartEndpoint,
   createCartStore,
   type CartStore,
+  type InitialCartData,
 } from "../core/cart/cart";
 import { createCartFormRegister } from "../core/cart/form";
 import type { CartDataFromHandlers } from "../core/cart/server-handlers";
@@ -37,7 +39,7 @@ export function getCartEndpoint(): string {
 }
 
 type TypedCartProviderProps<TData extends CartData> = {
-  initialData?: TData;
+  initialData?: InitialCartData<TData>;
   children?: ReactNode;
 };
 
@@ -58,7 +60,9 @@ export function createCartComponents<THandlers>(): TypedCartComponents<
 
   function TypedCartProvider({ initialData, children }: TypedCartProviderProps<TData>) {
     return (
-      <CartProvider initialData={initialData as CartData | undefined}>{children}</CartProvider>
+      <CartProvider initialData={initialData as InitialCartData | undefined}>
+        {children}
+      </CartProvider>
     );
   }
 
@@ -98,12 +102,12 @@ export function CartProvider({
   initialData,
   children,
 }: {
-  initialData?: CartData;
+  initialData?: InitialCartData;
   children?: ReactNode;
 }) {
   // oxlint-disable-next-line react-hooks/exhaustive-deps -- store is created once with the initial server data
   const store = useMemo(() => createCartStore({ initialData }), []);
-  const hydrated = useRef(Boolean(initialData));
+  const hydrated = useRef(initialData !== undefined);
 
   useEffect(() => {
     configureCoreCartEndpoint(cartEndpoint);
@@ -148,11 +152,10 @@ function useCartSelector<TData extends CartData = CartData, S = unknown>(
   selector: (state: CartState<TData>) => S,
   isEqual?: (a: S, b: S) => boolean,
 ): S {
+  const consumedInitializationPromise = useCartInitialization(store);
   const cachedRef = useRef<{ state: unknown; selector: typeof selector; value: S } | null>(null);
 
-  const getSnapshot = () => {
-    const state = store.getState() as CartState<TData>;
-
+  const selectSnapshot = (state: CartState<TData>) => {
     if (
       cachedRef.current &&
       cachedRef.current.state === state &&
@@ -172,7 +175,22 @@ function useCartSelector<TData extends CartData = CartData, S = unknown>(
     return next;
   };
 
-  return useSyncExternalStore(store.subscribe, getSnapshot, getSnapshot);
+  const getSnapshot = () => selectSnapshot(store.getState() as CartState<TData>);
+  const getInitialSnapshot = () => selectSnapshot(store.getInitialState() as CartState<TData>);
+
+  return useSyncExternalStore(
+    store.subscribe,
+    getSnapshot,
+    consumedInitializationPromise ? getSnapshot : getInitialSnapshot,
+  );
+}
+
+function useCartInitialization(store: CartStore): boolean {
+  const initializationPromise = store.getInitializationPromise();
+  const use = (React as typeof React & { use?: (promise: Promise<void>) => void }).use;
+  if (!use || !initializationPromise) return false;
+  use(initializationPromise);
+  return true;
 }
 
 export function useCartForm() {

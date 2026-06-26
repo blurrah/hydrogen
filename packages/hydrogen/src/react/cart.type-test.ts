@@ -91,10 +91,13 @@ describe("createCartComponents", () => {
 
   it("types CartProvider initialData from custom cart server handlers", () => {
     type Props = Parameters<typeof typedCart.CartProvider>[0];
-    type InitialData = NonNullable<Props["initialData"]>;
+    type InitialData = Awaited<NonNullable<Props["initialData"]>>;
     type Merchandise = NonNullable<InitialData["lines"]["nodes"][number]["merchandise"]>;
 
     expectTypeOf<Merchandise>().toHaveProperty("availableForSale");
+    expectTypeOf<NonNullable<Props["initialData"]>>().toEqualTypeOf<
+      InitialData | PromiseLike<InitialData>
+    >();
   });
 
   it("keeps cart form helpers available on typed components", () => {

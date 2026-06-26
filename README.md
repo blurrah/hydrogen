@@ -133,6 +133,11 @@ function CartCount() {
 }
 ```
 
+`initialData` may be the cart itself or a promise for it. With React 19, only components that
+call `useCart` suspend while that promise is pending, so place nearby `<Suspense>` boundaries
+around cart UI such as the header button, drawer, and cart page. React 18 keeps rendering the
+cart loading state and adopts the resolved cart without suspending.
+
 Cart amounts are always returned by Shopify — never compute currency on the client. When a value is updating, show pending UI rather than a stale number, and never block optimistic interactions like incrementing a line item.
 
 ## Standard events & actions

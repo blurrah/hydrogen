@@ -316,6 +316,108 @@ describe("createCartStore", () => {
     expect(state.errors).toEqual(createEmptyCartErrors());
   });
 
+  it("resolves promised initialData into the store", async () => {
+    const deferred = createDeferred<CartData>();
+    const localStore = createCartStore({ initialData: deferred.promise });
+    const initialState = localStore.getInitialState();
+    const initializationPromise = localStore.getInitializationPromise();
+
+    expect(initialState).toBe(localStore.getState());
+    expect(initialState.loading).toBe(true);
+    expect(localStore.getInitializationPromise()).toBe(initializationPromise);
+
+    deferred.resolve(makeCartState({ totalQuantity: 4 }));
+    await initializationPromise;
+
+    expect(localStore.getState().data.totalQuantity).toBe(4);
+    expect(localStore.getState().loading).toBe(false);
+    expect(localStore.getInitialState()).toBe(initialState);
+  });
+
+  it("accepts a promised empty cart", async () => {
+    const localStore = createCartStore({ initialData: Promise.resolve(EMPTY_CART_DATA) });
+
+    await localStore.getInitializationPromise();
+
+    expect(localStore.getState().data).toBe(EMPTY_CART_DATA);
+    expect(localStore.getState().loading).toBe(false);
+  });
+
+  it("records promised initialData rejection without fetching the fallback endpoint", async () => {
+    const localStore = createCartStore({
+      initialData: Promise.reject(new CartNetworkError(503)),
+    });
+
+    await localStore.getInitializationPromise();
+
+    expect(localStore.getState().loading).toBe(false);
+    expect(localStore.getState().errors.network).toEqual([
+      { message: "Something went wrong updating your cart. Please try again.", status: 503 },
+    ]);
+    expect(mockGetCart).not.toHaveBeenCalled();
+  });
+
+  it("ignores promised initialData superseded by imperative hydration", async () => {
+    const deferred = createDeferred<CartData>();
+    const localStore = createCartStore({ initialData: deferred.promise });
+
+    localStore.hydrate(makeCartState({ totalQuantity: 8 }));
+    await localStore.getInitializationPromise();
+    deferred.resolve(makeCartState({ totalQuantity: 99 }));
+    await nextTick();
+
+    expect(localStore.getState().data.totalQuantity).toBe(8);
+  });
+
+  it("ignores promised initialData superseded by reset", async () => {
+    const deferred = createDeferred<CartData>();
+    const localStore = createCartStore({ initialData: deferred.promise });
+
+    localStore.reset();
+    await localStore.getInitializationPromise();
+    deferred.resolve(makeCartState({ totalQuantity: 99 }));
+    await nextTick();
+
+    expect(localStore.getState()).toEqual(EMPTY_CART_STATE);
+  });
+
+  it("ignores promised initialData superseded by fetch", async () => {
+    const initialCart = createDeferred<CartData>();
+    const fetchedCart = createDeferred<{ cart: CartData }>();
+    mockGetCart.mockReturnValue(fetchedCart.promise);
+    const localStore = createCartStore({ initialData: initialCart.promise });
+
+    const fetchPromise = localStore.fetch();
+    await nextTick();
+    fetchedCart.resolve({ cart: makeCartState({ totalQuantity: 7 }) });
+    await fetchPromise;
+    await localStore.getInitializationPromise();
+    initialCart.resolve(makeCartState({ totalQuantity: 99 }));
+    await nextTick();
+
+    expect(localStore.getState().data.totalQuantity).toBe(7);
+  });
+
+  it("ignores promised initialData after a newer optimistic mutation", async () => {
+    const initialCart = createDeferred<CartData>();
+    const localStore = createCartStore({ initialData: initialCart.promise });
+    localStore.connect();
+
+    const mutation = localStore.handleFormSubmit(
+      submitForm({ merchandiseId: "variant-1" }, "intent", "add"),
+      { products: [productDetail("variant-1")] },
+    );
+    await localStore.getInitializationPromise();
+    initialCart.resolve(makeCartState({ totalQuantity: 99 }));
+    await nextTick();
+
+    expect(localStore.getState().data.totalQuantity).toBe(1);
+
+    resolveUpdate(0, serverResult());
+    await mutation;
+    localStore.destroy();
+  });
+
   it("dispatches standard cart events from document", () => {
     expect(configuredUpdateCartEventTarget?.()).toBe(document);
   });
